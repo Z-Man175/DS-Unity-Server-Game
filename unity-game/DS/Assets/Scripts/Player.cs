@@ -1,94 +1,135 @@
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 
 public class Player : NetworkBehaviour
 {
-    public float moveSpeed = 6f, jumpForce = 12f, fireCooldown = 0.4f, range = 15f;
-    public int damage = 20;
+    public const int MaxHealth = 100;
+    public static Player Local;                         // the player this client controls
+    public static readonly List<Player> All = new();    // every spawned player
+
+    public float moveSpeed = 6f, jumpForce = 12f;
     public Transform groundCheck;
     public LayerMask groundMask;
-    public LineRenderer tracer;
+    public SpriteRenderer bodySprite;
+    public Animator anim;
+    public Transform healthFill;                        // bar above the head, pivot on its left edge
 
-    public NetworkVariable<int> health = new(100);
-    public NetworkVariable<bool> hasWeapon = new(false);
+    public NetworkVariable<int> health = new(MaxHealth);
+    NetworkVariable<float> aimAngle = new(0f);
+    NetworkVariable<bool> moving = new(false);          // server-written, drives animation
+    NetworkVariable<bool> onGround = new(true);
 
     Rigidbody2D rb;
-    float moveInput, nextFire, lastSent;
+    Weapon weapon;
+    float moveInput, lastSentMove, lastSentAngle, nextAimSend, nextFireSend;
     bool jumpQueued;
-    int facing = 1;
 
-    void Awake() { rb = GetComponent<Rigidbody2D>(); }
+    public string WeaponName => weapon.HasWeapon ? weapon.types[weapon.TypeId.Value].name : "None";
 
-    // Owner: read input and send it to the server
+    void Awake()
+    {
+        rb = GetComponent<Rigidbody2D>();
+        weapon = GetComponent<Weapon>();
+    }
+
+    public override void OnNetworkSpawn()
+    {
+        All.Add(this);
+        if (IsOwner) Local = this;
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        All.Remove(this);
+        if (Local == this) Local = null;
+    }
+
     void Update()
     {
-        if (!IsOwner) return;
-        float m = Input.GetAxisRaw("Horizontal");
-        bool jump = Input.GetButtonDown("Jump");
-        bool fire = Input.GetButtonDown("Fire1");
-        if (m != lastSent || jump || fire)
+        float angle = aimAngle.Value;
+
+        if (IsOwner)
         {
-            lastSent = m;
-            SendInputServerRpc(m, jump, fire);
+            Vector3 mouse = Camera.main.ScreenToWorldPoint(Input.mousePosition);
+            Vector2 d = mouse - transform.position;
+            angle = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+
+            float m = Input.GetAxisRaw("Horizontal");
+            bool jump = Input.GetButtonDown("Jump");
+            if (m != lastSentMove || jump) { lastSentMove = m; SendInputServerRpc(m, jump); }
+
+            if (Input.GetButton("Fire1") && Time.time >= nextFireSend)
+            {
+                nextFireSend = Time.time + 0.05f;
+                lastSentAngle = angle;
+                FireServerRpc(angle);
+            }
+            else if (Time.time >= nextAimSend && Mathf.Abs(Mathf.DeltaAngle(angle, lastSentAngle)) > 1f)
+            {
+                nextAimSend = Time.time + 0.05f;
+                lastSentAngle = angle;
+                AimServerRpc(angle);
+            }
         }
+
+        weapon.Aim(angle);
+        bodySprite.flipX = Mathf.Cos(angle * Mathf.Deg2Rad) < 0;
+
+        anim.SetBool("Moving", moving.Value);
+        anim.SetBool("Grounded", onGround.Value);
+        anim.SetBool("Dead", health.Value <= 0);
+
+        if (healthFill != null)
+            healthFill.localScale = new Vector3(Mathf.Clamp01(health.Value / (float)MaxHealth), 1f, 1f);
     }
 
     [ServerRpc]
-    void SendInputServerRpc(float move, bool jump, bool fire)
+    void SendInputServerRpc(float move, bool jump)
     {
         moveInput = Mathf.Clamp(move, -1f, 1f);
-        if (moveInput != 0) facing = moveInput > 0 ? 1 : -1;
         if (jump) jumpQueued = true;
-        if (fire) TryFire();
     }
 
-    // Server: apply movement
+    [ServerRpc]
+    void AimServerRpc(float angle) { if (float.IsFinite(angle)) aimAngle.Value = angle; }
+
+    [ServerRpc]
+    void FireServerRpc(float angle)
+    {
+        if (!float.IsFinite(angle)) return;
+        aimAngle.Value = angle;
+        weapon.Fire(angle);
+    }
+
     void FixedUpdate()
     {
         if (!IsServer) return;
-        if (GameManager.Instance.MatchOver) { rb.linearVelocity = new Vector2(0, rb.linearVelocity.y); return; }
+
+        bool grounded = Physics2D.OverlapCircle(groundCheck.position, 0.15f, groundMask);
+        onGround.Value = grounded;
+
+        if (GameManager.Instance.MatchOver)
+        {
+            rb.linearVelocity = new Vector2(0, rb.linearVelocity.y);
+            moving.Value = false;
+            return;
+        }
 
         rb.linearVelocity = new Vector2(moveInput * moveSpeed, rb.linearVelocity.y);
-        bool grounded = Physics2D.OverlapCircle(groundCheck.position, 0.15f, groundMask);
+        moving.Value = Mathf.Abs(moveInput) > 0.01f;
         if (jumpQueued && grounded) rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
         jumpQueued = false;
     }
 
-    void TryFire()
-    {
-        if (!hasWeapon.Value || Time.time < nextFire || GameManager.Instance.MatchOver) return;
-        nextFire = Time.time + fireCooldown;
-
-        Vector2 dir = Vector2.right * facing;
-        Vector2 origin = (Vector2)transform.position + dir * 0.6f;
-        RaycastHit2D hit = Physics2D.Raycast(origin, dir, range);
-        Vector2 end = hit ? hit.point : origin + dir * range;
-
-        if (hit && hit.collider.TryGetComponent(out Player target)) target.TakeDamage(damage);
-        ShotClientRpc(origin, end);
-    }
-
     public void TakeDamage(int amount)
     {
-        if (!IsServer || health.Value <= 0) return;
+        if (!IsServer || GameManager.Instance.MatchOver || health.Value <= 0) return;
         health.Value = Mathf.Max(0, health.Value - amount);
         if (health.Value == 0) GameManager.Instance.EndMatch(OwnerClientId);
+        else HitClientRpc();
     }
 
     [ClientRpc]
-    void ShotClientRpc(Vector2 a, Vector2 b)
-    {
-        tracer.SetPosition(0, a);
-        tracer.SetPosition(1, b);
-        tracer.enabled = true;
-        CancelInvoke(nameof(HideTracer));
-        Invoke(nameof(HideTracer), 0.05f);
-    }
-    void HideTracer() { tracer.enabled = false; }
-
-    void OnGUI()
-    {
-        if (!IsOwner) return;
-        GUI.Label(new Rect(10, 10, 300, 25), $"HP: {health.Value}   Weapon: {(hasWeapon.Value ? "yes" : "no")}");
-    }
+    void HitClientRpc() { anim.SetTrigger("Hit"); }
 }
