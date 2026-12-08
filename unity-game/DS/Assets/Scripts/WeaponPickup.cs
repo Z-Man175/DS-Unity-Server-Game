@@ -23,7 +23,11 @@ public class WeaponPickup : NetworkBehaviour
 
     public override void OnNetworkDespawn() { available.OnValueChanged -= OnChanged; }
 
-    void OnChanged(bool _, bool now) { Apply(now); }
+    void OnChanged(bool _, bool now)
+    {
+        Apply(now);
+        if (!now) Sfx.Pickup();
+    }
     void Apply(bool on) { sprite.enabled = on; col.enabled = on; }
 
     public void ResetPickup() { if (IsServer) available.Value = true; }

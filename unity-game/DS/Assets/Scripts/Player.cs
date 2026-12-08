@@ -7,7 +7,7 @@ public class Player : NetworkBehaviour
     public const int MaxHealth = 100;
     public static Player Local;                         // the player this client controls
     public static readonly List<Player> All = new();    // every spawned player
-
+    float nextStep;
     public float moveSpeed = 6f, jumpForce = 12f;
     public Transform groundCheck;
     public LayerMask groundMask;
@@ -80,6 +80,12 @@ public class Player : NetworkBehaviour
         anim.SetBool("Grounded", onGround.Value);
         anim.SetBool("Dead", health.Value <= 0);
 
+        if (moving.Value && onGround.Value && health.Value > 0 && Time.time >= nextStep)
+        {
+            nextStep = Time.time + 0.3f;
+            Sfx.Step();
+        }
+
         if (healthFill != null)
             healthFill.localScale = new Vector3(Mathf.Clamp01(health.Value / (float)MaxHealth), 1f, 1f);
     }
@@ -118,7 +124,11 @@ public class Player : NetworkBehaviour
 
         rb.linearVelocity = new Vector2(moveInput * moveSpeed, rb.linearVelocity.y);
         moving.Value = Mathf.Abs(moveInput) > 0.01f;
-        if (jumpQueued && grounded) rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
+        if (jumpQueued && grounded)
+        {
+            rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
+            JumpClientRpc();
+        }
         jumpQueued = false;
     }
 
@@ -126,10 +136,18 @@ public class Player : NetworkBehaviour
     {
         if (!IsServer || GameManager.Instance.MatchOver || health.Value <= 0) return;
         health.Value = Mathf.Max(0, health.Value - amount);
-        if (health.Value == 0) GameManager.Instance.EndMatch(OwnerClientId);
-        else HitClientRpc();
+        bool dead = health.Value == 0;
+        if (dead) GameManager.Instance.EndMatch(OwnerClientId);
+        HitClientRpc(dead);
     }
 
     [ClientRpc]
-    void HitClientRpc() { anim.SetTrigger("Hit"); }
+    void HitClientRpc(bool dead)
+    {
+        if (dead) Sfx.Death();
+        else { anim.SetTrigger("Hit"); Sfx.Hurt(); }
+    }
+
+    [ClientRpc]
+    void JumpClientRpc() { Sfx.Jump(); }
 }

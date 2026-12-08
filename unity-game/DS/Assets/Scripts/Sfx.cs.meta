@@ -1,0 +1,20 @@
+fileFormatVersion: 2
+guid: 0d0f6b828c0027a449c4be60dcac65cc
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - jump: {fileID: 8300000, guid: 539e368ddf24bbe41b4d1020329db2ba, type: 3}
+  - step: {fileID: 8300000, guid: 4a489b1d0c306624f803a8db09920ccf, type: 3}
+  - hurt: {fileID: 8300000, guid: fc39bbc6b4f14a94ea1a5129f28e591c, type: 3}
+  - death: {fileID: 8300000, guid: ab3785a03c9b55347ad93f5d2f42f99d, type: 3}
+  - pickup: {fileID: 8300000, guid: c82c063eb98289e4bac3f471070c99fc, type: 3}
+  - win: {instanceID: 0}
+  - lose: {instanceID: 0}
+  - click: {instanceID: 0}
+  - music: {instanceID: 0}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

@@ -12,6 +12,7 @@ public class Weapon : NetworkBehaviour
         public float cooldown = 0.4f;
         public float bulletSpeed = 20f;
         public float bulletLifetime = 1.5f;
+        public AudioClip fireSound;
     }
 
     public WeaponType[] types;
@@ -62,5 +63,11 @@ public class Weapon : NetworkBehaviour
         Bullet b = Instantiate(bulletPrefab, muzzle.position, Quaternion.Euler(0, 0, angle));
         b.Init(t.damage, t.bulletSpeed, t.bulletLifetime, OwnerClientId);
         b.NetworkObject.Spawn(true);
+        FireClientRpc(TypeId.Value);
+        
+       
     }
+    [ClientRpc]
+    void FireClientRpc(int typeId)
+    { Sfx.Play(types[typeId].fireSound); }
 }
