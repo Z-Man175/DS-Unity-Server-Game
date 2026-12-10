@@ -8,6 +8,7 @@ HEARTBEAT_TIMEOUT_S = 6.0
 MONITOR_INTERVAL_S = 1.0
 PLAYERS_PER_MATCH = 2
 MATCHES_PER_SERVER = 1
+ASSIGN_GRACE_S = 10.0 # after assigning a match, ignore heartbeats that report a lower load for this long
 
 app = Flask(__name__)
 
@@ -26,7 +27,7 @@ match_counter = 0 # gives each match a matchId
 def health():
     return jsonify({"status": "ok"})
 
-# the game-server side, meaning /register, /heartbeat and /servers
+# step 2
 def read_json():
     """Return the request's JSON body as a dict, or {} if missing/invalid."""
     data = request.get_json(silent=True)
@@ -39,6 +40,27 @@ def is_int(value):
     # bool is a subclass of int in Python so exclude it exclude it explocitly
     return isinstance(value, int) and not isinstance(value, bool)
 
+#---
+def try_pair():
+    """Pair waiting players with free healthy servers. Caller must already hold 'lock' (taking it again wou;d deadlock)."""
+    global match_counter
+    while len(queue) >= PLAYERS_PER_MATCH:
+        free = [s for s in servers.values()
+            if s["healthy"] and s["load"] < MATCHES_PER_SERVER]
+        if not free:
+            return # everyone busy, players stay queued
+        # lowest load first; ties go to whoever registered first
+        server = min(free, key=lambda s: (s["load"], s["regOrder"]))
+
+        p1 = queue.pop(0)
+        p2 = queue.pop(0)
+        match_counter += 1
+        info = {"ip": server["ip"], "port": server["port"], "matchId": f"m-{match_counter}"}
+        matches[p1] = dict(info)
+        matches[p2] = dict(info)
+        server["load"] += 1
+        server["assignedAt"] = time.monotonic()
+
 @app.route("/register", methods=["POST"])
 def register():
     global reg_counter
@@ -48,7 +70,7 @@ def register():
     port = data.get("port")
 
     if not (isinstance(server_id, str) and server_id and isinstance(ip, str) and ip and is_int(port)):
-        return error("serverId (string, ip (String and port (number) are required", 400)
+        return error("serverId (string), ip (string) and port (number) are required", 400)
 
     with lock:
         existing = servers.get(server_id)
@@ -65,8 +87,10 @@ def register():
             "load": 0,
             "healthy": True,
             "lastSeen": time.monotonic(),
-            "regOrder": reg_order
+            "regOrder": reg_order,
+            "assignedAt": None # when we last assigned a match here
         }
+        try_pair()
     return "", 200
 
 @app.route("/heartbeat", methods=["POST"])
@@ -82,9 +106,13 @@ def heartbeat():
         server = servers.get(server_id)
         if server is None:
             return error("unknown server", 404)
-        server["load"] = active
-        server["lastSeen"] = time.monotonic()
+        now = time.monotonic()
+        recently_assigned = (server["assignedAt"] is not None and now - server["assignedAt"] < ASSIGN_GRACE_S)
+        if active >= server["load"] or not recently_assigned:
+            server["load"] = active
+        server["lastSeen"] = now
         server["healthy"] = True
+        try_pair()
     return "", 200
 
 @app.route("/servers")
@@ -103,6 +131,40 @@ def list_servers():
             for s in sorted(servers.values(), key=lambda s: s["regOrder"])
         ]
     return jsonify(result)
+
+#---
+@app.route("/queue", methods=["POST"])
+def join_queue():
+    player_id = read_json().get("playerId")
+    if not (isinstance(player_id, str) and player_id):
+        return error("playerId (string) is required", 400)
+
+    with lock:
+        matches.pop(player_id, None) # forget any old results
+        if player_id not in queue: # np duplicates
+            queue.append(player_id)
+        try_pair()
+    return "", 200
+
+@app.route("/cancel", methods=["POST"])
+def cancel():
+    player_id = read_json().get("playerId")
+    if not (isinstance(player_id, str) and player_id):
+        return error("playerId (string) is required", 400)
+
+    with lock:
+        if player_id in queue:
+            queue.remove(player_id)
+        matches.pop(player_id, None)
+    return "", 200
+
+@app.route("/match/<player_id>")
+def get_match(player_id):
+    with lock:
+        m = matches.get(player_id)
+        if m is None:
+            return jsonify({"status": "waiting"})
+        return jsonify({"status": "ready", **m})
 
 if __name__ == "__main__":
     # threaded=True lets Flask handle several requests at once
