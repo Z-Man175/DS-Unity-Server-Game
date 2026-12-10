@@ -1,3 +1,5 @@
+import json
+import os
 import threading
 import time
 from flask import Flask, jsonify, request
@@ -9,6 +11,8 @@ MONITOR_INTERVAL_S = 1.0
 PLAYERS_PER_MATCH = 2
 MATCHES_PER_SERVER = 1
 ASSIGN_GRACE_S = 10.0 # after assigning a match, ignore heartbeats that report a lower load for this long
+
+EVENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "events.jsonl")
 
 app = Flask(__name__)
 
@@ -61,6 +65,13 @@ def try_pair():
         server["load"] += 1
         server["assignedAt"] = time.monotonic()
 
+# ____ step 3 ____
+def log_event(event):
+    """Append and JSON line to events.jsonl. Call this outside the lock."""
+    with open(EVENTS_FILE, "a") as f:
+        f.write(json.dumps(event) + "\n")
+# ________________
+
 @app.route("/register", methods=["POST"])
 def register():
     global reg_counter
@@ -106,6 +117,7 @@ def heartbeat():
         server = servers.get(server_id)
         if server is None:
             return error("unknown server", 404)
+        recovered = not server["healthy"]
         now = time.monotonic()
         recently_assigned = (server["assignedAt"] is not None and now - server["assignedAt"] < ASSIGN_GRACE_S)
         if active >= server["load"] or not recently_assigned:
@@ -113,6 +125,8 @@ def heartbeat():
         server["lastSeen"] = now
         server["healthy"] = True
         try_pair()
+    if recovered:
+        log_event({"event": "server_recovered", "serverId": server_id, "at": time.time()})
     return "", 200
 
 @app.route("/servers")
@@ -166,6 +180,34 @@ def get_match(player_id):
             return jsonify({"status": "waiting"})
         return jsonify({"status": "ready", **m})
 
+# step 3
+def monitor_loop():
+    while True:
+        time.sleep(MONITOR_INTERVAL_S)
+        try:
+            now = time.monotonic()
+            wall = time.time()
+            events = []
+            with lock:
+                for s in servers.values():
+                    age = now - s["lastSeen"]
+                    if s["healthy"] and age > HEARTBEAT_TIMEOUT_S:
+                        s["healthy"] = False
+                        events.append({
+                            "event": "server_unhealthy",
+                            "serverId": s["serverId"],
+                            "port": s["port"],
+                            "detectedAt": wall,
+                            "lastHeartbeatAt": wall - age,
+                            "silenceMs": int(age * 1000)
+                        })
+            for e in events: # file I/O after releasing the lock
+                log_event(e)
+        except Exception as exc: # never let the thread die silently
+            print("monitor_loop error:", exc)
+            
 if __name__ == "__main__":
+    # start the monitor thread
+    threading.Thread(target=monitor_loop, daemon=True).start()
     # threaded=True lets Flask handle several requests at once
     app.run(host="0.0.0.0", port=PORT, threaded=True)
