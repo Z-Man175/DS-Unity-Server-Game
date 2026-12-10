@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Matchmaking & Dedicated Server Cluster Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #162033;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok-bg: rgba(34, 197, 94, 0.15);
+      --ok-text: #4ade80;
+      --ok-border: rgba(34, 197, 94, 0.45);
+      --bad-bg: rgba(239, 68, 68, 0.15);
+      --bad-text: #f87171;
+      --bad-border: rgba(239, 68, 68, 0.45);
+      --warn-bg: rgba(245, 158, 11, 0.14);
+      --warn-text: #fbbf24;
+      --warn-border: rgba(245, 158, 11, 0.45);
+      --accent: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .controls input,
+    .controls select,
+    .controls button {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.88rem;
+    }
+
+    .controls input {
+      min-width: 220px;
+    }
+
+    .controls button {
+      background: var(--accent);
+      color: #061322;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+    }
+
+    .controls button:hover {
+      opacity: 0.92;
+    }
+
+    .banner {
+      display: none;
+      margin-bottom: 18px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      font-size: 0.9rem;
+    }
+
+    .banner.visible {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+
+    .stat-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .stat-label {
+      color: var(--muted);
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .stat-value {
+      font-size: 1.8rem;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+
+    .servers-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 16px;
+    }
+
+    .server-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .server-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .server-id {
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+
+    .server-addr {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .badge {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge.healthy {
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      border-color: var(--ok-border);
+    }
+
+    .badge.unhealthy {
+      background: var(--bad-bg);
+      color: var(--bad-text);
+      border-color: var(--bad-border);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      background: var(--panel-2);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.86rem;
+    }
+
+    .metric-item span {
+      display: block;
+      color: var(--muted);
+      font-size: 0.75rem;
+    }
+
+    .metric-item strong {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-weight: 600;
+    }
+
+    .empty-state {
+      background: var(--panel);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      padding: 32px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    footer {
+      margin-top: 22px;
+      color: var(--muted);
+      font-size: 0.8rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Dedicated Game Server Cluster Monitor</h1>
+        <p class="subtitle">Live matchmaking queue, match load, and server heartbeat health</p>
+      </div>
+      <div class="controls">
+        <input id="baseUrlInput" type="text" value="http://localhost:3000" aria-label="Coordinator Base URL" />
+        <select id="endpointMode" aria-label="Status Endpoint Mode">
+          <option value="auto" selected>Auto (/status &rarr; /servers)</option>
+          <option value="status">Task Guide (/status)</option>
+          <option value="servers">Repo Contract (/servers)</option>
+        </select>
+        <button id="applyBtn" type="button">Apply</button>
+      </div>
+    </header>
+
+    <div id="statusBanner" class="banner" role="alert">
+      <span id="bannerMessage"></span>
+      <span id="bannerEndpoint"></span>
+    </div>
+
+    <section class="stats-grid" aria-label="Cluster Summary">
+      <div class="stat-card">
+        <div class="stat-label">Players in Queue</div>
+        <div id="queueCount" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Total Active Matches</div>
+        <div id="activeMatchesCount" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Healthy Servers</div>
+        <div id="healthyServersCount" class="stat-value">0 / 0</div>
+      </div>
+    </section>
+
+    <section id="serversContainer" class="servers-grid" aria-label="Game Server Instances">
+      <div class="empty-state">Waiting for first poll from coordinator...</div>
+    </section>
+
+    <footer>
+      <span id="lastUpdated">Last updated: never</span>
+      <span id="pollInfo">Polling every 1000 ms</span>
+    </footer>
+  </div>
+
+  <script>
+    const POLL_INTERVAL_MS = 1000;
+
+    const baseUrlInput = document.getElementById("baseUrlInput");
+    const endpointModeSelect = document.getElementById("endpointMode");
+    const applyBtn = document.getElementById("applyBtn");
+    const statusBanner = document.getElementById("statusBanner");
+    const bannerMessage = document.getElementById("bannerMessage");
+    const bannerEndpoint = document.getElementById("bannerEndpoint");
+    const queueCountEl = document.getElementById("queueCount");
+    const activeMatchesEl = document.getElementById("activeMatchesCount");
+    const healthyServersEl = document.getElementById("healthyServersCount");
+    const serversContainer = document.getElementById("serversContainer");
+    const lastUpdatedEl = document.getElementById("lastUpdated");
+
+    let activeBaseUrl = normalizeBaseUrl(baseUrlInput.value);
+    let isFetching = false;
+
+    function normalizeBaseUrl(url) {
+      return (url || "http://localhost:3000").trim().replace(/\/+$/, "");
+    }
+
+    function showWarning(msg, endpointText = "") {
+      bannerMessage.textContent = msg;
+      bannerEndpoint.textContent = endpointText;
+      statusBanner.classList.add("visible");
+    }
+
+    function clearWarning() {
+      bannerMessage.textContent = "";
+      bannerEndpoint.textContent = "";
+      statusBanner.classList.remove("visible");
+    }
+
+    function formatNumber(val, decimals = 0, suffix = "") {
+      if (val === undefined || val === null || Number.isNaN(Number(val))) {
+        return "—";
+      }
+      const num = Number(val);
+      return `${decimals > 0 ? num.toFixed(decimals) : Math.round(num)}${suffix}`;
+    }
+
+    function normalizeServer(raw) {
+      const isHealthy =
+        typeof raw.healthy === "boolean"
+          ? raw.healthy
+          : String(raw.state || "").toLowerCase() === "healthy";
+
+      const host = raw.host ?? raw.ip ?? "127.0.0.1";
+      const port = raw.port ?? "?";
+      const matches = raw.activeMatches ?? raw.load ?? 0;
+      const hbAge = raw.lastHeartbeatAgeMs ?? raw.lastSeenMsAgo ?? null;
+
+      return {
+        serverId: raw.serverId ?? "unknown",
+        address: `${host}:${port}`,
+        healthy: isHealthy,
+        activeMatches: Number.isFinite(Number(matches)) ? Number(matches) : 0,
+        connectedPlayers: raw.connectedPlayers ?? null,
+        cpuPercent: raw.cpuPercent ?? null,
+        memMb: raw.memMb ?? null,
+        lastHeartbeatAgeMs: hbAge
+      };
+    }
+
+    function normalizePayload(data, modeUsed) {
+      if (Array.isArray(data)) {
+        const servers = data.map(normalizeServer);
+        return {
+          queueLength: null,
+          servers,
+          endpointUsed: modeUsed
+        };
+      }
+
+      const rawServers = Array.isArray(data.servers) ? data.servers : [];
+      return {
+        queueLength: data.queueLength ?? data.queue ?? null,
+        servers: rawServers.map(normalizeServer),
+        endpointUsed: modeUsed
+      };
+    }
+
+    async function fetchJson(url) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 900);
+      try {
+        const res = await fetch(url, {
+          method: "GET",
+          headers: { "Accept": "application/json" },
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function requestClusterSnapshot() {
+      const mode = endpointModeSelect.value;
+      if (mode === "status") {
+        const json = await fetchJson(`${activeBaseUrl}/status`);
+        return normalizePayload(json, "GET /status");
+      }
+      if (mode === "servers") {
+        const json = await fetchJson(`${activeBaseUrl}/servers`);
+        return normalizePayload(json, "GET /servers");
+      }
+
+      // Auto mode: try /status first, fall back to /servers if /status is not found
+      try {
+        const json = await fetchJson(`${activeBaseUrl}/status`);
+        return normalizePayload(json, "GET /status");
+      } catch (err) {
+        if (String(err.message).includes("404")) {
+          const json = await fetchJson(`${activeBaseUrl}/servers`);
+          return normalizePayload(json, "GET /servers");
+        }
+        throw err;
+      }
+    }
+
+    function renderSnapshot(snapshot) {
+      const { queueLength, servers, endpointUsed } = snapshot;
+
+      const totalMatches = servers.reduce((sum, s) => sum + (s.activeMatches || 0), 0);
+      const healthyCount = servers.filter((s) => s.healthy).length;
+
+      queueCountEl.textContent = queueLength === null ? "—" : String(queueLength);
+      activeMatchesEl.textContent = String(totalMatches);
+      healthyServersEl.textContent = `${healthyCount} / ${servers.length}`;
+
+      if (servers.length === 0) {
+        serversContainer.innerHTML = `<div class="empty-state">No game servers registered yet.</div>`;
+      } else {
+        serversContainer.innerHTML = servers
+          .map((srv) => {
+            const badgeClass = srv.healthy ? "healthy" : "unhealthy";
+            const badgeText = srv.healthy ? "healthy" : "unhealthy";
+            return `
+              <article class="server-card">
+                <div class="server-top">
+                  <div>
+                    <div class="server-id">${escapeHtml(srv.serverId)}</div>
+                    <div class="server-addr">${escapeHtml(srv.address)}</div>
+                  </div>
+                  <span class="badge ${badgeClass}">${badgeText}</span>
+                </div>
+                <div class="metrics">
+                  <div class="metric-item">
+                    <span>Active Matches</span>
+                    <strong>${formatNumber(srv.activeMatches)}</strong>
+                  </div>
+                  <div class="metric-item">
+                    <span>Heartbeat Age</span>
+                    <strong>${formatNumber(srv.lastHeartbeatAgeMs, 0, " ms")}</strong>
+                  </div>
+                  <div class="metric-item">
+                    <span>CPU Usage</span>
+                    <strong>${formatNumber(srv.cpuPercent, 1, "%")}</strong>
+                  </div>
+                  <div class="metric-item">
+                    <span>Memory (RAM)</span>
+                    <strong>${formatNumber(srv.memMb, 1, " MB")}</strong>
+                  </div>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+      }
+
+      const now = new Date();
+      lastUpdatedEl.textContent = `Last updated: ${now.toLocaleTimeString()} (${endpointUsed})`;
+      clearWarning();
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
+
+    async function fetchStatus() {
+      if (isFetching) return;
+      isFetching = true;
+      try {
+        const snapshot = await requestClusterSnapshot();
+        renderSnapshot(snapshot);
+      } catch (err) {
+        showWarning(
+          `Coordinator unreachable (${err.message || "network error"}). Retrying every 1s...`,
+          activeBaseUrl
+        );
+      } finally {
+        isFetching = false;
+      }
+    }
+
+    applyBtn.addEventListener("click", () => {
+      activeBaseUrl = normalizeBaseUrl(baseUrlInput.value);
+      baseUrlInput.value = activeBaseUrl;
+      fetchStatus();
+    });
+
+    baseUrlInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        applyBtn.click();
+      }
+    });
+
+    fetchStatus();
+    setInterval(fetchStatus, POLL_INTERVAL_MS);
+  </script>
+</body>
+</html>
