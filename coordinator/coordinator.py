@@ -16,6 +16,14 @@ EVENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "events.j
 
 app = Flask(__name__)
 
+# lets dashboard.html read our responses
+@app.after_request
+def add_cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
+
 # in-memory state: always touch these insinde 'with lock:'
 lock = threading.Lock()
 
@@ -44,13 +52,16 @@ def is_int(value):
     # bool is a subclass of int in Python so exclude it exclude it explocitly
     return isinstance(value, int) and not isinstance(value, bool)
 
+def is_num(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
 #---
 def try_pair():
     """Pair waiting players with free healthy servers. Caller must already hold 'lock' (taking it again wou;d deadlock)."""
     global match_counter
     while len(queue) >= PLAYERS_PER_MATCH:
         free = [s for s in servers.values()
-            if s["healthy"] and s["load"] < MATCHES_PER_SERVER]
+                if s["healthy"] and s["load"] < MATCHES_PER_SERVER]
         if not free:
             return # everyone busy, players stay queued
         # lowest load first; ties go to whoever registered first
@@ -85,6 +96,7 @@ def register():
 
     with lock:
         existing = servers.get(server_id)
+        was_down = existing is not None and not existing["healthy"]
         if existing is None:
             reg_counter += 1
             reg_order = reg_counter
@@ -99,9 +111,13 @@ def register():
             "healthy": True,
             "lastSeen": time.monotonic(),
             "regOrder": reg_order,
-            "assignedAt": None # when we last assigned a match here
+            "assignedAt": None, # when we last assigned a match here
+            "cpuPercent": None,
+            "memMb": None
         }
         try_pair()
+    if was_down:
+        log_event({"event": "server_recovered", "serverId": server_id, "at": time.time()})
     return "", 200
 
 @app.route("/heartbeat", methods=["POST"])
@@ -124,26 +140,45 @@ def heartbeat():
             server["load"] = active
         server["lastSeen"] = now
         server["healthy"] = True
+        cpu, mem = data.get("cpuPercent"), data.get("memMb")
+        if is_num(cpu):
+            server["cpuPercent"] = float(cpu)
+        if is_num(mem):
+            server["memMb"] = float(mem)
         try_pair()
     if recovered:
         log_event({"event": "server_recovered", "serverId": server_id, "at": time.time()})
     return "", 200
 
+def server_view(s, now):
+    return {
+        "serverId": s["serverId"],
+        "ip": s["ip"],
+        "port": s["port"],
+        "load": s["load"],
+        "healthy": s["healthy"],
+        "lastSeenMsAgo": int((now - s["lastSeen"]) * 1000),
+        "cpuPercent": s.get("cpuPercent"),
+        "memMb": s.get("memMb")
+    }
+
 @app.route("/servers")
 def list_servers():
     now = time.monotonic()
     with lock:
-        result = [
-            {
-                "serverId": s["serverId"],
-                "ip": s["ip"],
-                "port": s["port"],
-                "load": s["load"],
-                "healthy": s["healthy"],
-                "lastSeenMsAgo": int((now - s["lastSeen"]) * 1000),
-            }
-            for s in sorted(servers.values(), key=lambda s: s["regOrder"])
-        ]
+        result = [server_view(s, now)
+                  for s in sorted(servers.values(), key=lambda s: s["regOrder"])]
+    return jsonify(result)
+
+@app.route("/status")
+def status():
+    now = time.monotonic()
+    with lock:
+        result = {
+            "queueLength": len(queue),
+            "servers": [server_view(s, now)
+                        for s in sorted(servers.values(), key=lambda s: s["regOrder"])]
+        }
     return jsonify(result)
 
 #---
