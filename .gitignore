@@ -136,3 +136,13 @@ crashlytics-build.properties
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+
+# Coordinator runtime files (generated when running coordinator/agent)
+coordinator/events.jsonl
+coordinator/state_*.txt
+
+__pycache__/
+*.pyc
+
+desktop.ini
