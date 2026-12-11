@@ -1,7 +1,7 @@
 using System.Collections;
 using System.IO;
 using Unity.Netcode;
-using Utiny.Netcode.Transports.UTP;
+using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 
 // Starts a headless deadicated server when the game is launched with "-port <n>"
@@ -51,7 +51,7 @@ public class ServerBootstrap: MonoBehaviour
         string last = null;
         while (true)
         {
-            string state = (nm.IsServre && nm.ConnectedClientsIds.Count > 0) ? "1" : "0";
+            string state = (nm.IsServer && nm.ConnectedClientsIds.Count > 0) ? "1" : "0";
             if (state != last)
             {
                 File.WriteAllText(statePath, state);
